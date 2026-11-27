@@ -612,7 +612,63 @@ function Get-RecordDir {
 }
 
 function Get-RecordStorePath { Join-Path (Get-RecordDir) 'records.jsonl' }
-function Get-RecordXlsxPath { Join-Path (Get-RecordDir) '硬盘记录.xlsx' }
+
+# ---------------------------------------------------------------- 台账位置设置
+function Get-RecordSettingsPath { Join-Path (Get-RecordDir) 'settings.json' }
+function Get-DefaultRecordXlsxPath { Join-Path (Get-RecordDir) '硬盘记录.xlsx' }
+
+function Read-RecordSettings {
+    $o = [ordered]@{ XlsxPath = '' }
+    $p = Get-RecordSettingsPath
+    if (Test-Path -LiteralPath $p) {
+        try {
+            $j = [IO.File]::ReadAllText($p, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($j -and $j.PSObject.Properties['XlsxPath']) { $o.XlsxPath = [string]$j.XlsxPath }
+        } catch { }
+    }
+    return [pscustomobject]$o
+}
+
+function Save-RecordSettings {
+    param($Settings)
+    $p = Get-RecordSettingsPath
+    try {
+        $json = $Settings | ConvertTo-Json -Depth 3
+        [IO.File]::WriteAllText($p, $json, (New-Object System.Text.UTF8Encoding($false)))
+        return $true
+    } catch { return $false }
+}
+
+function Get-RecordXlsxPath {
+    $s = Read-RecordSettings
+    $p = ''
+    if ($s) { $p = ([string]$s.XlsxPath).Trim() }
+    if (-not $p) { return (Get-DefaultRecordXlsxPath) }
+    $dir = Split-Path -Parent $p
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+        try { [void](New-Item -ItemType Directory -Path $dir -Force) } catch { }
+    }
+    return $p
+}
+
+# 设置记录表位置（空字符串=回到默认位置），并把当前台账写过去
+function Set-RecordXlsxPath {
+    param([string]$Path, [switch]$NoWrite)
+    $s = Read-RecordSettings
+    $new = ([string]$Path).Trim()
+    if ($new) {
+        if ($new -notmatch '\.xlsx$') { throw '记录表必须是 .xlsx 文件' }
+        $dir = Split-Path -Parent $new
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+    }
+    $s.XlsxPath = $new
+    [void](Save-RecordSettings -Settings $s)
+    if (-not $NoWrite) {
+        $list = @(Read-RecordStore)
+        [void](Export-RecordXlsx -Records $list -Path (Get-RecordXlsxPath))
+    }
+    return (Get-RecordXlsxPath)
+}
 
 function Read-RecordStore {
     $p = Get-RecordStorePath
@@ -677,10 +733,8 @@ function Write-ZipPackage {
     }
 }
 
-function Export-RecordXlsx {
-    param($Records)
-    $path = Get-RecordXlsxPath
-    $cols = @(
+function Get-RecordColumns {
+    return @(
         @{ H = '品牌';          K = 'Brand' },
         @{ H = '型号';          K = 'Model' },
         @{ H = '容量(GB)';      K = 'CapacityGB'; Num = $true; Fmt = 3 },
@@ -700,7 +754,17 @@ function Export-RecordXlsx {
         @{ H = '最近读取';      K = 'LastSeen' },
         @{ H = '读取次数';      K = 'ReadCount';  Num = $true }
     )
-    $widths = @{ '品牌' = 14; '型号' = 26; '容量(GB)' = 12; '当前可用(GB)' = 13; '可用占比%' = 10; '序列号' = 22; '固件' = 10; '通电小时' = 11; '通电次数' = 11; '重新分配扇区' = 14; '待处理扇区' = 12; '不可纠正扇区' = 14; '健康状态' = 11; '温度(°C)' = 10; '转速/介质' = 12; '首次记录' = 19; '最近读取' = 19; '读取次数' = 10 }
+}
+
+function Get-RecordWidths {
+    return @{ '品牌' = 14; '型号' = 26; '容量(GB)' = 12; '当前可用(GB)' = 13; '可用占比%' = 10; '序列号' = 22; '固件' = 10; '通电小时' = 11; '通电次数' = 11; '重新分配扇区' = 14; '待处理扇区' = 12; '不可纠正扇区' = 14; '健康状态' = 11; '温度(°C)' = 10; '转速/介质' = 12; '首次记录' = 19; '最近读取' = 19; '读取次数' = 10 }
+}
+
+function Export-RecordXlsx {
+    param($Records, [string]$Path)
+    $path = if (($Path -as [string]) -and ([string]$Path).Trim()) { ([string]$Path).Trim() } else { Get-RecordXlsxPath }
+    $cols = @(Get-RecordColumns)
+    $widths = Get-RecordWidths
 
     $colLetters = @()
     for ($i = 0; $i -lt $cols.Count; $i++) {
@@ -768,6 +832,8 @@ function Export-RecordXlsx {
     $wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'
     $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0"/><numFmt numFmtId="165" formatCode="#,##0.00"/><numFmt numFmtId="166" formatCode="0.0"/></numFmts><fonts count="2"><font><sz val="10"/><color theme="1"/><name val="微软雅黑"/><family val="2"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="微软雅黑"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2F5597"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
 
+    $dir = Split-Path -Parent $path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { try { [void](New-Item -ItemType Directory -Path $dir -Force) } catch { } }
     $tmp = $path + '.tmp'
     try {
         Write-ZipPackage -Files @{
@@ -787,6 +853,208 @@ function Export-RecordXlsx {
         if (Test-Path $tmp) { try { [IO.File]::Delete($tmp) } catch { } }
         return $false
     }
+}
+
+# ---------------------------------------------------------------- 台账导入
+function Read-ZipEntryText {
+    param($Zip, [string]$Name)
+    $e = $Zip.GetEntry($Name)
+    if (-not $e) { return '' }
+    $s = $e.Open()
+    try {
+        $sr = New-Object System.IO.StreamReader($s, [Text.Encoding]::UTF8)
+        try { return $sr.ReadToEnd() } finally { $sr.Dispose() }
+    } finally { $s.Dispose() }
+}
+
+function Get-XlsxColumnIndex {
+    param([string]$Letters)
+    $n = 0
+    foreach ($ch in $Letters.ToUpperInvariant().ToCharArray()) {
+        if ([int][char]$ch -lt 65 -or [int][char]$ch -gt 90) { continue }
+        $n = $n * 26 + ([int][char]$ch - 64)
+    }
+    return $n
+}
+
+function Format-RecordHeader {
+    param([string]$Text)
+    $t = ([string]$Text).Trim()
+    $t = $t.Replace(' ', '').Replace([string][char]0x3000, '')
+    $t = $t.Replace('（', '(').Replace('）', ')').Replace('％', '%').Replace('°', '°')
+    return $t
+}
+
+# 读取任意一份“硬盘记录”格式的 xlsx，返回记录对象数组
+function Read-RecordXlsx {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { throw ('找不到文件：' + $Path) }
+    if (-not ('System.IO.Compression.ZipFile' -as [type])) {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+    }
+    $cols = @(Get-RecordColumns)
+    $headers = @{}
+    foreach ($c in $cols) { $headers[(Format-RecordHeader $c.H)] = $c }
+    $alias = @{
+        'SN' = '序列号'; '序列号SN' = '序列号'; '容量GB' = '容量(GB)'; '容量' = '容量(GB)';
+        '可用GB' = '当前可用(GB)'; '当前可用GB' = '当前可用(GB)'; '剩余GB' = '当前可用(GB)';
+        '可用占比' = '可用占比%'; '使用率' = '可用占比%'; '通电时间' = '通电小时';
+        '温度' = '温度(°C)'; '介质' = '转速/介质'; '记录时间' = '最近读取'
+    }
+    $numKeys = @{ CapacityGB = 1; FreeGB = 1; UsedPct = 1; Hours = 1; Cycles = 1; Realloc = 1; Pending = 1; Uncorrect = 1; Temp = 1; ReadCount = 1 }
+    $dblKeys = @{ CapacityGB = 1; FreeGB = 1; UsedPct = 1 }
+
+    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $shared = @()
+        $sst = Read-ZipEntryText -Zip $zip -Name 'xl/sharedStrings.xml'
+        if ($sst) {
+            $sd = New-Object System.Xml.XmlDocument
+            $sd.LoadXml($sst)
+            $sns = New-Object System.Xml.XmlNamespaceManager($sd.NameTable)
+            $sns.AddNamespace('m', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+            foreach ($si in $sd.SelectNodes('//m:si', $sns)) {
+                $tn = $si.SelectSingleNode('m:t', $sns)
+                if ($tn) { $shared += $tn.InnerText }
+                else {
+                    $t = ''
+                    foreach ($rn in $si.SelectNodes('m:r/m:t', $sns)) { $t += $rn.InnerText }
+                    $shared += $t
+                }
+            }
+        }
+
+        $sheetXml = ''
+        foreach ($nm in @('xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml')) {
+            $txt = Read-ZipEntryText -Zip $zip -Name $nm
+            if ($txt) { $sheetXml = $txt; break }
+        }
+        if (-not $sheetXml) { throw '这个 xlsx 里没有找到工作表' }
+    } finally {
+        $zip.Dispose()
+    }
+
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.LoadXml($sheetXml)
+    $ns = New-Object System.Xml.XmlNamespaceManager($doc.NameTable)
+    $ns.AddNamespace('m', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+
+    $out = @()
+    $colKey = $null
+    foreach ($row in $doc.SelectNodes('//m:sheetData/m:row', $ns)) {
+        $cells = @{}
+        foreach ($c in $row.SelectNodes('m:c', $ns)) {
+            $ref = [string]$c.GetAttribute('r')
+            if (-not $ref) { continue }
+            $letters = ($ref -replace '\d', '')
+            $t = [string]$c.GetAttribute('t')
+            $v = ''
+            if ($t -eq 'inlineStr') {
+                $tNode = $c.SelectSingleNode('m:is/m:t', $ns)
+                if ($tNode) { $v = $tNode.InnerText }
+                else { foreach ($rn in $c.SelectNodes('m:is/m:r/m:t', $ns)) { $v += $rn.InnerText } }
+            } elseif ($t -eq 's') {
+                $vn = $c.SelectSingleNode('m:v', $ns)
+                if ($vn) {
+                    $idx = -1
+                    if ([int]::TryParse($vn.InnerText.Trim(), [ref]$idx) -and $idx -ge 0 -and $idx -lt $shared.Count) { $v = $shared[$idx] }
+                }
+            } else {
+                $vn = $c.SelectSingleNode('m:v', $ns)
+                if ($vn) { $v = $vn.InnerText }
+                if ($t -eq 'b') { $v = $(if ($v -eq '1') { '是' } else { '否' }) }
+            }
+            if ($v) { $cells[(Get-XlsxColumnIndex $letters)] = $v }
+        }
+        if ($cells.Count -eq 0) { continue }
+
+        if ($null -eq $colKey) {
+            $probe = @{}
+            foreach ($ci in $cells.Keys) {
+                $h = Format-RecordHeader ([string]$cells[$ci])
+                if ($headers.ContainsKey($h)) { $probe[$ci] = $headers[$h].K }
+                elseif ($alias.ContainsKey($h)) { $probe[$ci] = $headers[(Format-RecordHeader $alias[$h])].K }
+            }
+            if ($probe.Count -ge 3) { $colKey = $probe }
+            continue
+        }
+
+        $rec = [ordered]@{
+            Brand = ''; Model = ''; CapacityGB = $null; FreeGB = $null; UsedPct = $null; Sn = ''; Firmware = ''
+            Hours = $null; Cycles = $null; Realloc = $null; Pending = $null; Uncorrect = $null; Health = ''
+            Temp = $null; MediaText = ''; HardwareId = ''; FirstSeen = ''; LastSeen = ''; ReadCount = $null
+        }
+        foreach ($ci in $colKey.Keys) {
+            $key = $colKey[$ci]
+            if (-not $cells.ContainsKey($ci)) { continue }
+            $raw = ([string]$cells[$ci]).Trim()
+            if (-not $raw -or $raw -eq '—' -or $raw -eq '-') { continue }
+            if ($numKeys.ContainsKey($key)) {
+                $clean = ($raw -replace ',', '' -replace '\s', '' -replace '%', '')
+                $d = 0.0
+                if ([double]::TryParse($clean, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$d)) {
+                    if ($dblKeys.ContainsKey($key)) { $rec[$key] = [Math]::Round($d, 2) }
+                    else { $rec[$key] = (ConvertTo-RecordInt $d) }
+                }
+            } else {
+                $rec[$key] = $raw
+            }
+        }
+
+        if (-not ($rec.Sn -or $rec.Model -or $rec.Brand)) { continue }
+        $now = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        if (-not $rec.LastSeen) { $rec.LastSeen = $now }
+        if (-not $rec.FirstSeen) { $rec.FirstSeen = $rec.LastSeen }
+        if ($null -eq $rec.ReadCount -or $rec.ReadCount -lt 1) { $rec.ReadCount = 1 }
+        $out += [pscustomobject]$rec
+    }
+    return $out
+}
+
+function Get-RecordMatchKeys {
+    param($Rec)
+    $keys = @()
+    $sn = ([string]$Rec.Sn).Trim()
+    $isPlaceholder = ($sn.Length -lt 4) -or ($sn -match '^0+$') -or ($sn -match '^0*2222$')
+    if (-not $isPlaceholder) { $keys += ('SN:' + $sn.ToUpperInvariant()) }
+    $hw = ([string]$Rec.HardwareId).Trim()
+    if ($hw) { $keys += ('HW:' + $hw.ToUpperInvariant()) }
+    $mdl = ([string]$Rec.Model).Trim()
+    if ($mdl) { $keys += ('MDL:' + $mdl.ToUpperInvariant() + '|' + [string]$Rec.CapacityGB) }
+    return $keys
+}
+
+# 把一份 xlsx 里的记录合并进本地台账（同序列号/同硬件只补空字段，不覆盖本地值）
+function Import-RecordXlsx {
+    param([string]$Path)
+    $incoming = @(Read-RecordXlsx -Path $Path)
+    if ($incoming.Count -eq 0) { return '文件里没有可用的记录（需要“硬盘记录”表头）' }
+    $list = @(Read-RecordStore)
+    $idx = @{}
+    foreach ($x in $list) {
+        foreach ($k in @(Get-RecordMatchKeys $x)) { if (-not $idx.ContainsKey($k)) { $idx[$k] = $x } }
+    }
+    $added = 0; $merged = 0; $skipped = 0
+    $textKeys = @('Brand', 'Model', 'Sn', 'Firmware', 'Health', 'MediaText', 'HardwareId')
+    $numKeys = @('CapacityGB', 'FreeGB', 'UsedPct', 'Hours', 'Cycles', 'Realloc', 'Pending', 'Uncorrect', 'Temp', 'ReadCount')
+    foreach ($r in $incoming) {
+        $hit = $null
+        foreach ($k in @(Get-RecordMatchKeys $r)) { if ($idx.ContainsKey($k)) { $hit = $idx[$k]; break } }
+        if ($hit) {
+            foreach ($k in $textKeys) { if ((-not ([string]$hit.$k).Trim()) -and ([string]$r.$k).Trim()) { $hit.$k = [string]$r.$k } }
+            foreach ($k in $numKeys) { if ($null -eq $hit.$k -and $null -ne $r.$k) { $hit.$k = $r.$k } }
+            $merged++
+        } else {
+            $list = @($list) + @($r)
+            foreach ($k in @(Get-RecordMatchKeys $r)) { if (-not $idx.ContainsKey($k)) { $idx[$k] = $r } }
+            $added++
+        }
+    }
+    Write-RecordStore -Records $list
+    $ok = Export-RecordXlsx -Records $list
+    $tail = $(if ($ok) { '' } else { '（记录表被占用，稍后刷新会重写）' })
+    return ('导入完成：新增 ' + $added + ' 条，补充 ' + $merged + ' 条，跳过 ' + $skipped + ' 条，台账共 ' + $list.Count + ' 块' + $tail)
 }
 
 function ConvertTo-RecordInt {

@@ -194,6 +194,20 @@ $lblStatus.Size = [System.Drawing.Size]::new(880, 18)
 $lblStatus.Text = '就绪'
 [void]$status.Controls.Add($lblStatus)
 
+$btnTableCfg = New-FlatButton '记录表设置' 104
+$btnTableCfg.Height = 22
+$btnTableCfg.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Right
+$btnTableCfg.Location = [System.Drawing.Point]::new(0, 4)
+$btnTableCfg.Add_Click({
+        try { Show-RecordSettingsDialog }
+        catch {
+            $log = Join-Path $env:TEMP 'usbdisk-ui-error.log'
+            Add-Content -LiteralPath $log -Value ((Get-Date).ToString('s') + ' [记录表设置] ' + $_.Exception.Message + "`r`n" + $_.ScriptStackTrace) -Encoding UTF8
+            Set-Status ('打开记录表设置失败：' + $_.Exception.Message)
+        }
+    })
+[void]$status.Controls.Add($btnTableCfg)
+
 $btnRecords = New-FlatButton '打开记录表' 104
 $btnRecords.Height = 22
 $btnRecords.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Right
@@ -215,6 +229,203 @@ $btnRecords.Add_Click({
         }
     })
 [void]$status.Controls.Add($btnRecords)
+
+# ================================================================ 记录表设置
+function Set-DlgMsg {
+    param([string]$Text, $Color = $clrSub)
+    if (-not $script:dLblMsg) { return }
+    $script:dLblMsg.ForeColor = $Color
+    $script:dLblMsg.Text = $Text
+}
+function Sync-DlgPath {
+    if (-not $script:dTxtPath) { return }
+    $script:dTxtPath.Text = Get-RecordXlsxPath
+}
+
+function Show-RecordSettingsDialog {
+    if ($script:dDlg -and -not $script:dDlg.IsDisposed) { [void]$script:dDlg.Activate(); return }
+
+    $dlg = [System.Windows.Forms.Form]::new()
+    $dlg.Text = '记录表设置'
+    $dlg.ClientSize = [System.Drawing.Size]::new(680, 330)
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = $clrBg
+    $dlg.Font = [System.Drawing.Font]::new($fName, 9)
+    $script:dDlg = $dlg
+
+    [void]$dlg.Controls.Add((New-Label '硬盘记录.xlsx 位置' 22 16 11 $clrText -Bold))
+    [void]$dlg.Controls.Add((New-Label '记录表可以放在任意目录，比如放在移动硬盘、网盘同步目录或 D 盘备份文件夹' 22 44 8.5 $clrSub))
+
+    $script:dTxtPath = [System.Windows.Forms.TextBox]::new()
+    $script:dTxtPath.Location = [System.Drawing.Point]::new(22, 68)
+    $script:dTxtPath.Size = [System.Drawing.Size]::new(636, 25)
+    $script:dTxtPath.ReadOnly = $true
+    $script:dTxtPath.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $script:dTxtPath.BackColor = [System.Drawing.Color]::White
+    $script:dTxtPath.Font = [System.Drawing.Font]::new($fName, 9)
+    [void]$dlg.Controls.Add($script:dTxtPath)
+
+    [void]$dlg.Controls.Add((New-Label '不指定时用默认位置（%LOCALAPPDATA%\UsbDiskInfo），指定后重启程序仍然生效' 22 100 8.5 $clrSub))
+    [void]$dlg.Controls.Add((New-Label '导入 / 导出' 22 134 10 $clrText -Bold))
+    $lblImp = New-Label '导入：把旧备份或别的电脑上的硬盘记录.xlsx 合并进来（同序列号只补空字段，不覆盖本机数据）' 22 158 8.5 $clrSub -NoAuto
+    $lblImp.Size = [System.Drawing.Size]::new(636, 18)
+    [void]$dlg.Controls.Add($lblImp)
+    $lblExp = New-Label '导出：把当前台账另存一份副本，用来备份或发给别人' 22 178 8.5 $clrSub -NoAuto
+    $lblExp.Size = [System.Drawing.Size]::new(636, 18)
+    [void]$dlg.Controls.Add($lblExp)
+
+    $script:dBtnPick = New-FlatButton '更换位置' 96
+    $script:dBtnPick.Height = 26
+    $script:dBtnPick.Location = [System.Drawing.Point]::new(22, 206)
+    [void]$dlg.Controls.Add($script:dBtnPick)
+
+    $script:dBtnImport = New-FlatButton '导入' 76
+    $script:dBtnImport.Height = 26
+    $script:dBtnImport.Location = [System.Drawing.Point]::new(126, 206)
+    [void]$dlg.Controls.Add($script:dBtnImport)
+
+    $script:dBtnExport = New-FlatButton '导出副本' 96
+    $script:dBtnExport.Height = 26
+    $script:dBtnExport.Location = [System.Drawing.Point]::new(210, 206)
+    [void]$dlg.Controls.Add($script:dBtnExport)
+
+    $script:dBtnOpenXlsx = New-FlatButton '打开表格' 96
+    $script:dBtnOpenXlsx.Height = 26
+    $script:dBtnOpenXlsx.Location = [System.Drawing.Point]::new(314, 206)
+    [void]$dlg.Controls.Add($script:dBtnOpenXlsx)
+
+    $script:dBtnResetPath = New-FlatButton '恢复默认' 96
+    $script:dBtnResetPath.Height = 26
+    $script:dBtnResetPath.Location = [System.Drawing.Point]::new(418, 206)
+    [void]$dlg.Controls.Add($script:dBtnResetPath)
+
+    $btnClose = New-FlatButton '关闭' 76
+    $btnClose.Height = 26
+    $btnClose.Location = [System.Drawing.Point]::new(582, 206)
+    [void]$dlg.Controls.Add($btnClose)
+    $btnClose.Add_Click({ $script:dDlg.Close() })
+
+    $script:dLblMsg = New-Label '' 22 246 8.5 $clrSub -NoAuto
+    $script:dLblMsg.Size = [System.Drawing.Size]::new(636, 60)
+    $script:dLblMsg.TextAlign = [System.Drawing.ContentAlignment]::TopLeft
+    [void]$dlg.Controls.Add($script:dLblMsg)
+
+    # ---- 更换位置
+    $script:dBtnPick.Add_Click({
+            $cur = Get-RecordXlsxPath
+            $sfd = New-Object System.Windows.Forms.SaveFileDialog
+            $sfd.Title = '选择硬盘记录.xlsx 的位置'
+            $sfd.Filter = 'Excel 工作簿 (*.xlsx)|*.xlsx'
+            $sfd.DefaultExt = 'xlsx'
+            $sfd.FileName = [IO.Path]::GetFileName($cur)
+            $sfd.InitialDirectory = [IO.Path]::GetDirectoryName($cur)
+            $sfd.OverwritePrompt = $true
+            if ($sfd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            $target = $sfd.FileName
+            $exists = (Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target).Length -gt 0)
+            if ($exists -and ($target -ne $cur)) {
+                $r = [System.Windows.Forms.MessageBox]::Show(("目标文件已存在：`r`n$target`r`n`r`n是：把它设为记录表位置，并把当前台账写进去（覆盖该文件）`r`n否：不覆盖，改为把这个文件里的记录导入到当前台账"), '记录表位置', [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Question)
+                if ($r -eq [System.Windows.Forms.DialogResult]::No) {
+                    try {
+                        $m = Import-RecordXlsx -Path $target
+                        Set-DlgMsg $m $clrOk
+                        Set-Status $m
+                        Sync-DlgPath
+                    } catch { Set-DlgMsg ('导入失败：' + $_.Exception.Message) $clrBad }
+                    return
+                } elseif ($r -eq [System.Windows.Forms.DialogResult]::Cancel) { return }
+            }
+            try {
+                $p = Set-RecordXlsxPath -Path $target
+                Sync-DlgPath
+                Set-DlgMsg ("已切换记录表位置：`r`n$p") $clrOk
+                Set-Status ('记录表位置已切换：' + [IO.Path]::GetFileName($p))
+            } catch {
+                Set-DlgMsg ('切换失败：' + $_.Exception.Message) $clrBad
+            }
+        })
+
+    # ---- 导入
+    $script:dBtnImport.Add_Click({
+            $ofd = New-Object System.Windows.Forms.OpenFileDialog
+            $ofd.Title = '选择要导入的硬盘记录.xlsx'
+            $ofd.Filter = 'Excel 工作簿 (*.xlsx)|*.xlsx'
+            $ofd.InitialDirectory = [IO.Path]::GetDirectoryName((Get-RecordXlsxPath))
+            if ($ofd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            try {
+                $m = Import-RecordXlsx -Path $ofd.FileName
+                Set-DlgMsg ($m + "`r`n来源：" + $ofd.FileName) $clrOk
+                Set-Status $m
+                Sync-DlgPath
+            } catch {
+                Set-DlgMsg ('导入失败：' + $_.Exception.Message) $clrBad
+            }
+        })
+
+    # ---- 导出副本
+    $script:dBtnExport.Add_Click({
+            $cur = Get-RecordXlsxPath
+            $sfd = New-Object System.Windows.Forms.SaveFileDialog
+            $sfd.Title = '导出台账副本'
+            $sfd.Filter = 'Excel 工作簿 (*.xlsx)|*.xlsx'
+            $sfd.DefaultExt = 'xlsx'
+            $sfd.InitialDirectory = [IO.Path]::GetDirectoryName($cur)
+            $sfd.FileName = ('硬盘记录_副本_' + (Get-Date -Format 'yyyyMMdd_HHmm') + '.xlsx')
+            $sfd.OverwritePrompt = $true
+            if ($sfd.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { return }
+            try {
+                $list = @(Read-RecordStore)
+                $ok = Export-RecordXlsx -Records $list -Path $sfd.FileName
+                if ($ok) {
+                    Set-DlgMsg ("已导出 $($list.Count) 条记录：`r`n" + $sfd.FileName) $clrOk
+                    Set-Status ('已导出副本 ' + $list.Count + ' 条')
+                } else {
+                    Set-DlgMsg '导出失败：目标文件被占用（可能正在 Excel 中打开）' $clrBad
+                }
+            } catch {
+                Set-DlgMsg ('导出失败：' + $_.Exception.Message) $clrBad
+            }
+        })
+
+    # ---- 打开表格
+    $script:dBtnOpenXlsx.Add_Click({
+            try {
+                $x = Get-RecordXlsxPath
+                $list = @(Read-RecordStore)
+                [void](Export-RecordXlsx -Records $list)
+                if (Test-Path -LiteralPath $x) {
+                    Start-Process -FilePath $x
+                    Set-DlgMsg ('已打开：' + $x) $clrOk
+                } else { Set-DlgMsg '记录表生成失败，可能正被 Excel 占用' $clrBad }
+            } catch {
+                Set-DlgMsg ('打开失败：' + $_.Exception.Message) $clrBad
+            }
+        })
+
+    # ---- 恢复默认位置
+    $script:dBtnResetPath.Add_Click({
+            try {
+                $p = Set-RecordXlsxPath -Path ''
+                Sync-DlgPath
+                Set-DlgMsg ("已恢复默认位置：`r`n$p") $clrOk
+                Set-Status '记录表已恢复到默认位置'
+            } catch {
+                Set-DlgMsg ('恢复失败：' + $_.Exception.Message) $clrBad
+            }
+        })
+
+    Sync-DlgPath
+    Set-DlgMsg '提示：更换位置时会把现有台账整体写到新文件；导入只补空字段，不会覆盖本机已有数据。'
+    [void]$dlg.ShowDialog($form)
+    $script:dDlg = $null
+    $script:dTxtPath = $null
+    $script:dLblMsg = $null
+    $dlg.Dispose()
+}
 
 function Set-Status {
     param([string]$Text)
@@ -238,8 +449,9 @@ function Update-Layout {
     $btnRefresh.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72), 19)
     $dot.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72 - 8 - 68), 21)
     $lblState.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72 - 8 - 50), 22)
-    $lblStatus.Width = $status.Width - 44 - 116
+    $lblStatus.Width = $status.Width - 44 - 116 - 112
     if ($btnRecords) { $btnRecords.Location = [System.Drawing.Point]::new(($status.Width - 20 - 104), 4) }
+    if ($btnTableCfg) { $btnTableCfg.Location = [System.Drawing.Point]::new(($status.Width - 20 - 104 - 8 - 104), 4) }
 }
 
 $flow.Add_Resize({ Update-Layout })
