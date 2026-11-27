@@ -582,3 +582,292 @@ function Test-SingleDisk {
     [void](Process-Disk -Disk $disk)
 }
 
+
+
+# ---------------------------------------------------------------- 硬盘台账（Excel 记录表）
+function Get-RecordDir {
+    $d = Join-Path $env:LOCALAPPDATA 'UsbDiskInfo'
+    if (-not (Test-Path $d)) { [void](New-Item -ItemType Directory -Path $d -Force) }
+    return $d
+}
+
+function Get-RecordStorePath { Join-Path (Get-RecordDir) 'records.jsonl' }
+function Get-RecordXlsxPath { Join-Path (Get-RecordDir) '硬盘记录.xlsx' }
+
+function Read-RecordStore {
+    $p = Get-RecordStorePath
+    $out = @()
+    if (-not (Test-Path $p)) { return $out }
+    foreach ($line in [IO.File]::ReadAllLines($p, [Text.Encoding]::UTF8)) {
+        $t = $line.Trim()
+        if (-not $t) { continue }
+        try { $out += [pscustomobject]($t | ConvertFrom-Json) } catch { }
+    }
+    return $out
+}
+
+function Write-RecordStore {
+    param($Records)
+    $p = Get-RecordStorePath
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($r in $Records) {
+        [void]$sb.AppendLine(($r | ConvertTo-Json -Compress -Depth 4))
+    }
+    [IO.File]::WriteAllText($p, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Get-RecordKey {
+    param($Rec)
+    $sn = ([string]$Rec.Sn).Trim()
+    $isPlaceholder = ($sn.Length -lt 4) -or ($sn -match '^0+$') -or ($sn -match '^0*2222$')
+    if (-not $isPlaceholder) { return 'SN:' + $sn.ToUpperInvariant() }
+    $hw = ([string]$Rec.HardwareId).Trim()
+    if ($hw) { return 'HW:' + $hw.ToUpperInvariant() }
+    return 'MDL:' + ([string]$Rec.Model).ToUpperInvariant() + '|' + [string]$Rec.CapacityGB
+}
+
+function ConvertTo-XmlText {
+    param([string]$s)
+    $t = [string]$s
+    $t = $t.Replace('&', '&amp;')
+    $t = $t.Replace('<', '&lt;')
+    $t = $t.Replace('>', '&gt;')
+    return $t
+}
+
+function Write-ZipPackage {
+    param([hashtable]$Files, [string]$OutPath)
+    if (-not ('System.IO.Compression.ZipArchive' -as [type])) {
+        Add-Type -AssemblyName System.IO.Compression
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+    }
+    $fs = [IO.File]::Create($OutPath)
+    $zip = New-Object System.IO.Compression.ZipArchive($fs, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in $Files.Keys) {
+            $entry = $zip.CreateEntry($name, [System.IO.Compression.CompressionLevel]::Optimal)
+            $s = $entry.Open()
+            $bytes = [Text.Encoding]::UTF8.GetBytes([string]$Files[$name])
+            $s.Write($bytes, 0, $bytes.Length)
+            $s.Dispose()
+        }
+    } finally {
+        $zip.Dispose()
+        $fs.Dispose()
+    }
+}
+
+function Export-RecordXlsx {
+    param($Records)
+    $path = Get-RecordXlsxPath
+    $cols = @(
+        @{ H = '品牌';          K = 'Brand' },
+        @{ H = '型号';          K = 'Model' },
+        @{ H = '容量(GB)';      K = 'CapacityGB'; Num = $true; Fmt = 3 },
+        @{ H = '当前可用(GB)';  K = 'FreeGB';     Num = $true; Fmt = 3 },
+        @{ H = '可用占比%';     K = 'UsedPct';    Num = $true },
+        @{ H = '序列号';        K = 'Sn' },
+        @{ H = '固件';          K = 'Firmware' },
+        @{ H = '通电小时';      K = 'Hours';      Num = $true },
+        @{ H = '通电次数';      K = 'Cycles';     Num = $true },
+        @{ H = '重新分配扇区';  K = 'Realloc';    Num = $true },
+        @{ H = '待处理扇区';    K = 'Pending';    Num = $true },
+        @{ H = '不可纠正扇区';  K = 'Uncorrect';  Num = $true },
+        @{ H = '健康状态';      K = 'Health' },
+        @{ H = '温度(°C)';      K = 'Temp';       Num = $true },
+        @{ H = '转速/介质';     K = 'MediaText' },
+        @{ H = '首次记录';      K = 'FirstSeen' },
+        @{ H = '最近读取';      K = 'LastSeen' },
+        @{ H = '读取次数';      K = 'ReadCount';  Num = $true }
+    )
+    $widths = @{ '品牌' = 14; '型号' = 26; '容量(GB)' = 12; '当前可用(GB)' = 13; '可用占比%' = 10; '序列号' = 22; '固件' = 10; '通电小时' = 11; '通电次数' = 11; '重新分配扇区' = 14; '待处理扇区' = 12; '不可纠正扇区' = 14; '健康状态' = 11; '温度(°C)' = 10; '转速/介质' = 12; '首次记录' = 19; '最近读取' = 19; '读取次数' = 10 }
+
+    $colLetters = @()
+    for ($i = 0; $i -lt $cols.Count; $i++) {
+        $n = $i + 1
+        $letters = ''
+        while ($n -gt 0) {
+            $m = ($n - 1) % 26
+            $letters = [string][char](65 + $m) + $letters
+            $n = [int][Math]::Floor(($n - 1) / 26)
+        }
+        $colLetters += $letters
+    }
+
+    $recList = @($Records)
+    $lastRef = $colLetters[$cols.Count - 1] + [string]($recList.Count + 1)
+
+    $sheet = New-Object System.Text.StringBuilder
+    [void]$sheet.Append('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+    [void]$sheet.Append('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">')
+    [void]$sheet.Append(('<dimension ref="A1:{0}"/>' -f $lastRef))
+    [void]$sheet.Append('<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>')
+    [void]$sheet.Append('<sheetFormatPr defaultRowHeight="16"/><cols>')
+    for ($i = 0; $i -lt $cols.Count; $i++) {
+        $w = 14
+        if ($widths.ContainsKey($cols[$i].H)) { $w = $widths[$cols[$i].H] }
+        [void]$sheet.Append(('<col min="{0}" max="{0}" width="{1}" customWidth="1"/>' -f ($i + 1), $w))
+    }
+    [void]$sheet.Append('</cols><sheetData>')
+
+    [void]$sheet.Append('<row r="1" ht="21" customHeight="1">')
+    for ($i = 0; $i -lt $cols.Count; $i++) {
+        [void]$sheet.Append(('<c r="{0}1" s="1" t="inlineStr"><is><t>{1}</t></is></c>' -f $colLetters[$i], (ConvertTo-XmlText $cols[$i].H)))
+    }
+    [void]$sheet.Append('</row>')
+
+    $rn = 1
+    foreach ($r in $recList) {
+        $rn++
+        [void]$sheet.Append(('<row r="{0}">' -f $rn))
+        for ($i = 0; $i -lt $cols.Count; $i++) {
+            $k = $cols[$i].K
+            $v = $r.$k
+            if ($v -eq $null) { continue }
+            $s = ([string]$v).Trim()
+            if ($s -eq '') { continue }
+            $ref = $colLetters[$i] + [string]$rn
+            if ($cols[$i].Num -and ($s -match '^-?\d+(\.\d+)?$')) {
+                $st = 2
+                if ($cols[$i].Fmt -eq 3) { $st = 3 }
+                [void]$sheet.Append(('<c r="{0}" s="{1}"><v>{2}</v></c>' -f $ref, $st, $s))
+            } else {
+                [void]$sheet.Append(('<c r="{0}" t="inlineStr"><is><t>{1}</t></is></c>' -f $ref, (ConvertTo-XmlText $s)))
+            }
+        }
+        [void]$sheet.Append('</row>')
+    }
+    [void]$sheet.Append('</sheetData>')
+    [void]$sheet.Append(('<autoFilter ref="A1:{0}"/>' -f $lastRef))
+    [void]$sheet.Append('</worksheet>')
+
+    $ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'
+    $rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+    $wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="硬盘记录" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    $wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'
+    $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0"/><numFmt numFmtId="165" formatCode="#,##0.00"/></numFmts><fonts count="2"><font><sz val="10"/><color theme="1"/><name val="微软雅黑"/><family val="2"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="微软雅黑"/><family val="2"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF2F5597"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>'
+
+    $tmp = $path + '.tmp'
+    try {
+        Write-ZipPackage -Files @{
+            '[Content_Types].xml'          = $ct
+            '_rels/.rels'                  = $rels
+            'xl/workbook.xml'              = $wb
+            'xl/_rels/workbook.xml.rels'   = $wbRels
+            'xl/styles.xml'                = $styles
+            'xl/worksheets/sheet1.xml'     = $sheet.ToString()
+        } -OutPath $tmp
+        if (Test-Path $path) {
+            try { [IO.File]::Delete($path) } catch { throw '记录表被占用（可能正在 Excel 中打开），请关闭后重试' }
+        }
+        [IO.File]::Move($tmp, $path)
+        return $true
+    } catch {
+        if (Test-Path $tmp) { try { [IO.File]::Delete($tmp) } catch { } }
+        return $false
+    }
+}
+
+function ConvertTo-RecordInt {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    $n = 0.0
+    if (-not [double]::TryParse([string]$Value, [ref]$n)) { return $null }
+    while ($n -gt 4294967295.0) { $n -= 4294967296.0 }
+    while ($n -lt -4294967296.0) { $n += 4294967296.0 }
+    if ($n -gt 2147483647.0) { return $null }
+    return [int][Math]::Round($n)
+}
+
+function Save-DiskRecordFromDisk {
+    param($Disk, $Smart, $Volumes)
+    $model = [string]$Disk.Model
+    if ($Smart -and $Smart.Ok -and $Smart.Model) { $model = [string]$Smart.Model }
+    $sn = [string]$Disk.Serial
+    if ($Smart -and $Smart.Ok -and $Smart.Serial) { $sn = [string]$Smart.Serial }
+
+    $totalB = [double]$Disk.Size
+    $freeB = 0.0
+    foreach ($v in $Volumes) { $freeB += [double]$v.Free }
+    $usedPct = 0
+    if ($totalB -gt 0) { $usedPct = [Math]::Round(100 - (100 * $freeB / $totalB), 1) }
+
+    $health = '未知'
+    if ($Smart -and $Smart.Ok) {
+        if ($Smart.Passed -eq $true) { $health = 'PASSED' }
+        elseif ($Smart.Passed -eq $false) { $health = 'FAILED' }
+        else { $health = '无结论' }
+    }
+
+    $mediaText = ''
+    if ($Smart -and $Smart.Ok -and $Smart.Rotation -ne $null) {
+        if ([int]$Smart.Rotation -eq 0) { $mediaText = 'SSD' } else { $mediaText = ('{0} 转' -f [int]$Smart.Rotation) }
+    } else {
+        $mediaText = Get-MediaTypeText -MediaType ([string]$Disk.MediaType)
+    }
+
+    $rec = [pscustomobject]@{
+        Brand      = Get-BrandName -Model $model
+        Model      = $model
+        CapacityGB = [Math]::Round($totalB / 1GB, 2)
+        FreeGB     = [Math]::Round($freeB / 1GB, 2)
+        UsedPct    = $usedPct
+        Sn         = $sn
+        Firmware   = $(if ($Smart -and $Smart.Firmware) { [string]$Smart.Firmware } else { '' })
+        Hours      = ConvertTo-RecordInt $Smart.Hours
+        Cycles     = ConvertTo-RecordInt $Smart.Cycles
+        Realloc    = ConvertTo-RecordInt $Smart.Realloc
+        Pending    = ConvertTo-RecordInt $Smart.Pending
+        Uncorrect  = ConvertTo-RecordInt $Smart.Uncorrect
+        Health     = $health
+        Temp       = ConvertTo-RecordInt $Smart.Temp
+        MediaText  = $mediaText
+        HardwareId = ([string]$Disk.PnP + '|' + [string]$Disk.Size)
+        FirstSeen  = ''
+        LastSeen   = ''
+        ReadCount  = 0
+    }
+    return (Save-DiskRecord -Rec $rec)
+}
+
+function Save-DiskRecord {
+    param($Rec)
+    $list = @(Read-RecordStore)
+    $key = Get-RecordKey $Rec
+    $now = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    $hit = $null
+    foreach ($r in $list) {
+        if ((Get-RecordKey $r) -eq $key) { $hit = $r; break }
+    }
+    if ($hit -ne $null) {
+        $hit.Brand = $Rec.Brand
+        $hit.Model = $Rec.Model
+        $hit.CapacityGB = $Rec.CapacityGB
+        $hit.FreeGB = $Rec.FreeGB
+        $hit.UsedPct = $Rec.UsedPct
+        $hit.Sn = $Rec.Sn
+        $hit.Firmware = $Rec.Firmware
+        $hit.Hours = $Rec.Hours
+        $hit.Cycles = $Rec.Cycles
+        $hit.Realloc = $Rec.Realloc
+        $hit.Pending = $Rec.Pending
+        $hit.Uncorrect = $Rec.Uncorrect
+        $hit.Health = $Rec.Health
+        $hit.Temp = $Rec.Temp
+        $hit.MediaText = $Rec.MediaText
+        if ($Rec.HardwareId) { $hit.HardwareId = $Rec.HardwareId }
+        $hit.LastSeen = $now
+        $hit.ReadCount = [int]$hit.ReadCount + 1
+        $state = '已存在，更新'
+    } else {
+        $Rec.FirstSeen = $now
+        $Rec.LastSeen = $now
+        $Rec.ReadCount = 1
+        $list = @($list) + @($Rec)
+        $state = '新增'
+    }
+    Write-RecordStore -Records $list
+    $ok = Export-RecordXlsx -Records $list
+    $tail = $(if ($ok) { '' } else { '（Excel 被占用，稍后刷新会重写）' })
+    return ('记录表' + $state + '，共 ' + $list.Count + ' 块' + $tail)
+}

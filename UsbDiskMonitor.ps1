@@ -190,9 +190,31 @@ $status.BackColor = [System.Drawing.Color]::White
 $status.Margin = [System.Windows.Forms.Padding]::new(0)
 $table.Controls.Add($status, 0, 3)
 $lblStatus = New-Label '' 22 7 8.5 $clrSub -NoAuto
-$lblStatus.Size = [System.Drawing.Size]::new(900, 18)
+$lblStatus.Size = [System.Drawing.Size]::new(880, 18)
 $lblStatus.Text = '就绪'
 [void]$status.Controls.Add($lblStatus)
+
+$btnRecords = New-FlatButton '打开记录表' 104
+$btnRecords.Height = 22
+$btnRecords.Anchor = [System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Right
+$btnRecords.Location = [System.Drawing.Point]::new(0, 4)
+$btnRecords.Add_Click({
+        try {
+            $x = Get-RecordXlsxPath
+            $list = @(Read-RecordStore)
+            [void](Export-RecordXlsx -Records $list)
+            if (Test-Path $x) {
+                Start-Process -FilePath $x
+                if ($list.Count -eq 0) { Set-Status '记录表为空（只含表头），插入移动硬盘后会自动记录' }
+                else { Set-Status ('记录表共 ' + $list.Count + ' 块硬盘') }
+            } else {
+                Set-Status '记录表生成失败，可能正被 Excel 占用'
+            }
+        } catch {
+            Set-Status ('打开记录表失败：' + $_.Exception.Message)
+        }
+    })
+[void]$status.Controls.Add($btnRecords)
 
 function Set-Status {
     param([string]$Text)
@@ -216,7 +238,8 @@ function Update-Layout {
     $btnRefresh.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72), 19)
     $dot.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72 - 8 - 68), 21)
     $lblState.Location = [System.Drawing.Point]::new(($right - 132 - 8 - 72 - 8 - 88 - 8 - 72 - 8 - 50), 22)
-    $lblStatus.Width = $status.Width - 44
+    $lblStatus.Width = $status.Width - 44 - 116
+    if ($btnRecords) { $btnRecords.Location = [System.Drawing.Point]::new(($status.Width - 20 - 104), 4) }
 }
 
 $flow.Add_Resize({ Update-Layout })
@@ -445,6 +468,14 @@ function Get-DeviceInfo {
 
     $isInternal = -not (($Disk.BusType -in @('USB', 'Thunderbolt', '1394', 'SD', 'Fibre')) -or ($Disk.PnP -like 'USBSTOR*') -or ($Disk.PnP -like 'USB\*'))
 
+    # ---- 写入硬盘台账（去重后追加/更新，重复的盘只更新不新增）
+    $recordStatus = ''
+    try {
+        $recordStatus = Save-DiskRecordFromDisk -Disk $Disk -Smart $smart -Volumes $vols
+    } catch {
+        $recordStatus = '记录失败：' + $_.Exception.Message
+        try { Add-Content -Path (Join-Path $env:TEMP 'usbdisk-exe\record-error.log') -Value ((Get-Date).ToString('HH:mm:ss') + '  ' + $_.Exception.ToString()) -Encoding UTF8 } catch { }
+    }
     $totalText = Format-Bytes $totalB
     $freeText = Format-Bytes $freeB
     $fmtText = ''
@@ -503,6 +534,7 @@ function Get-DeviceInfo {
         SnText       = $sn
         LabelPowerText  = $labelPowerText
         LabelHealthText = $labelHealthText
+        RecordStatus = $recordStatus
         Report       = $report
     }
 }
@@ -556,7 +588,9 @@ function Update-Devices {
                     $info = Get-DeviceInfo -Disk $d
                     [void](Add-Card -Disk $d -Report $info.Report -Info $info)
                     [void](Set-TextClipboard -Text $info.Report)
-                    Set-Status ('已识别 ' + $info.Brand + '，信息已复制到剪贴板')
+                    $stMsg = '已识别 ' + $info.Brand + '，信息已复制到剪贴板'
+                    if ($info.RecordStatus) { $stMsg = $stMsg + '   ·   ' + $info.RecordStatus }
+                    Set-Status $stMsg
                     if (-not $form.Visible) {
                         $form.Show()
                         $form.ShowInTaskbar = $true
