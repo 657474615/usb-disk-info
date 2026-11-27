@@ -149,8 +149,21 @@ function Invoke-SmartCtl {
     return @{ Ok = $true; Text = $stdout; Reason = '' }
 }
 
-function ConvertFrom-SmartJson {
-    param([string]$Text)
+function Get-SmartAttributeValue {
+    param($Attr, $Pref)
+    if ($Pref -ne $null) { return (ConvertTo-Int $Pref) }
+    if ($Attr -eq $null) { return $null }
+    $s = ''
+    if ($Attr.raw -and $Attr.raw.string -ne $null) { $s = [string]$Attr.raw.string }
+    if ($s -match '^\s*(-?\d+)') { return (ConvertTo-Int $matches[1]) }
+    if ($Attr.raw -and $Attr.raw.value -ne $null) {
+        $n = ConvertTo-Int $Attr.raw.value
+        if ($n -ne $null -and $n -ge 0 -and $n -le 4294967295) { return $n }
+    }
+    return $null
+}
+
+function ConvertFrom-SmartJson {    param([string]$Text)
     $result = [ordered]@{
         Ok          = $false
         Reason      = ''
@@ -183,22 +196,29 @@ function ConvertFrom-SmartJson {
     $support = $null
     if ($json.smart_support -and $json.smart_support.available -ne $null) { $support = [bool]$json.smart_support.available }
 
+    # 顶层汇总字段最准（smartctl 已按盘厂商规则解析好）
+    if ($json.power_on_time -and $json.power_on_time.hours -ne $null) { $result.Hours = ConvertTo-Int $json.power_on_time.hours }
+    if ($json.power_cycle_count -ne $null) { $result.Cycles = ConvertTo-Int $json.power_cycle_count }
+    if ($json.temperature -and $json.temperature.current -ne $null) { $result.Temp = ConvertTo-Int $json.temperature.current }
+
     if ($json.ata_smart_attributes -and $json.ata_smart_attributes.table) {
+        $tempAttr = $null
         foreach ($a in $json.ata_smart_attributes.table) {
-            $id = [int]$a.id
-            $raw = $a.raw.value
-            switch ($id) {
-                5 { $result.Realloc = ConvertTo-Int $raw }
-                9 { $result.Hours = ConvertTo-Int $raw }
-                12 { $result.Cycles = ConvertTo-Int $raw }
-                194 { $result.Temp = ConvertTo-Int $raw }
-                197 { $result.Pending = ConvertTo-Int $raw }
-                198 { $result.Uncorrect = ConvertTo-Int $raw }
+            switch ([int]$a.id) {
+                5 { $result.Realloc = Get-SmartAttributeValue -Attr $a -Pref $result.Realloc }
+                9 { $result.Hours = Get-SmartAttributeValue -Attr $a -Pref $result.Hours }
+                12 { $result.Cycles = Get-SmartAttributeValue -Attr $a -Pref $result.Cycles }
+                190 { $tempAttr = $a }
+                194 { $result.Temp = Get-SmartAttributeValue -Attr $a -Pref $result.Temp }
+                197 { $result.Pending = Get-SmartAttributeValue -Attr $a -Pref $result.Pending }
+                198 { $result.Uncorrect = Get-SmartAttributeValue -Attr $a -Pref $result.Uncorrect }
             }
+        }
+        if ($result.Temp -eq $null -and $tempAttr -ne $null) {
+            $result.Temp = Get-SmartAttributeValue -Attr $tempAttr -Pref $null
         }
         $result.Ok = $true
     }
-
     if ($json.nvme_smart_health_information_log) {
         $n = $json.nvme_smart_health_information_log
         if ($n.power_on_hours -ne $null) { $result.Hours = ConvertTo-Int $n.power_on_hours }
