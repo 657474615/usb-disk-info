@@ -1,0 +1,11 @@
+# 第三方驱动包与二进制（体积过大，不入库）
+tools/printer/
+tools/bin/
+tools/smartmontools-setup.exe
+
+# 运行产物与临时文件
+*.log
+*.tmp
+*-out.txt
+Thumbs.db
+desktop.ini
