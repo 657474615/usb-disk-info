@@ -14,7 +14,9 @@ $fmt = ''
 $total = '1.82 TB'
 $free = '349.71 GB'
 $power = '43,190h'
-$bad = '重新分配 0 · 待处理 0 · 不可纠正 0'
+$badRe = '0 扇区'
+$badPe = '0 扇区'
+$badUn = '0 扇区'
 $health = 'PASSED 27°C'
 $note = ''
 
@@ -35,10 +37,10 @@ $inner = $W - $pad * 2
 $black = [System.Drawing.Brushes]::Black
 $linePen = New-Object System.Drawing.Pen([System.Drawing.Color]::Black, 0.4)
 
-$fBrand = New-Object System.Drawing.Font('Microsoft YaHei', 3.4, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
-$fModel = New-Object System.Drawing.Font('Microsoft YaHei', 2.4, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
-$fKey = New-Object System.Drawing.Font('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
-$fVal = New-Object System.Drawing.Font('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
+$fBrand = New-Object System.Drawing.Font('Microsoft YaHei', 3.2, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
+$fModel = New-Object System.Drawing.Font('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
+$fKey = New-Object System.Drawing.Font('Microsoft YaHei', 2.1, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
+$fVal = New-Object System.Drawing.Font('Microsoft YaHei', 2.1, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
 $fNote = New-Object System.Drawing.Font('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
 $fStamp = New-Object System.Drawing.Font('Microsoft YaHei', 1.9, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
 
@@ -54,20 +56,20 @@ $sfR.FormatFlags = [System.Drawing.StringFormatFlags]::LineLimit
 $sfNote = New-Object System.Drawing.StringFormat
 $sfNote.Trimming = [System.Drawing.StringTrimming]::None
 
-$y = 2.4
-$g.DrawString($brand, $fBrand, $black, (New-Object System.Drawing.RectangleF($pad, $y, $inner, 4.8)), $sf)
-$y += 4.6
+$y = 2.0
+$g.DrawString($brand, $fBrand, $black, (New-Object System.Drawing.RectangleF($pad, $y, $inner, 4.6)), $sf)
+$y += 4.2
 
-$g.DrawString($model, $fModel, $black, (New-Object System.Drawing.RectangleF($pad, $y, $inner, 4.0)), $sf)
-$y += 4.0
+$g.DrawString($model, $fModel, $black, (New-Object System.Drawing.RectangleF($pad, $y, $inner, 3.6)), $sf)
+$y += 3.0
 
 $g.DrawLine($linePen, $pad, ($y + 0.2), ($W - $pad), ($y + 0.2))
-$y += 1.4
+$y += 1.0
 
 $kw = 7.5
 $g.DrawString('SN', $fKey, $black, (New-Object System.Drawing.RectangleF($pad, ($y + 0.3), $kw, 3.6)), $sf)
 $g.DrawString($sn, $fVal, $black, (New-Object System.Drawing.RectangleF(($pad + $kw), $y, ($inner - $kw), 3.6)), $sf)
-$y += 3.8
+$y += 3.2
 
 $leftK = @('总容量', '可用')
 $leftV = @($total, $free)
@@ -79,7 +81,7 @@ $kwL = 9.6
 $colL = 24.0
 $gapC = 3.0
 $colR = $inner - $colL - $gapC
-$rowH = 3.8
+$rowH = 3.2
 $dxR = $pad + $colL + $gapC
 $dy = $y
 for ($i = 0; $i -lt 2; $i++) {
@@ -92,15 +94,27 @@ for ($i = 0; $i -lt 2; $i++) {
 }
 $y = $dy
 $g.DrawLine($linePen, $pad, ($y + 0.4), ($W - $pad), ($y + 0.4))
-$y += 1.6
-$g.DrawString('坏道', $fKey, $black, (New-Object System.Drawing.RectangleF($pad, ($y + 0.3), $kwL, 3.6)), $sf)
-$g.DrawString($bad, $fVal, $black, (New-Object System.Drawing.RectangleF(($pad + $kwL), $y, ($inner - $kwL), 3.6)), $sf)
-$y += 4.0
+$y += 1.4
+$badRows = @(
+    @('重新分配', $badRe),
+    @('待处理',   $badPe),
+    @('不可纠正', $badUn)
+)
+$kColW = 9.6
+for ($bi = 0; $bi -lt $badRows.Count; $bi++) {
+    if ($bi -eq 0) {
+        $g.DrawString('坏道', $fKey, $black, (New-Object System.Drawing.RectangleF($pad, ($y + 0.3), $kwL, 3.6)), $sf)
+    }
+    $bx = $pad + $kwL
+    $g.DrawString($badRows[$bi][0], $fKey, $black, (New-Object System.Drawing.RectangleF($bx, ($y + 0.3), $kColW, 3.6)), $sf)
+    $g.DrawString($badRows[$bi][1], $fVal, $black, (New-Object System.Drawing.RectangleF(($bx + $kColW), $y, ($inner - $kwL - $kColW), 3.6)), $sf)
+    $y += 3.0
+}
 
 
 if ($note) {
     $g.DrawLine($linePen, $pad, ($y + 0.4), ($W - $pad), ($y + 0.4))
-    $y += 1.8
+    $y += 1.4
     $g.DrawString('备注', $fKey, $black, (New-Object System.Drawing.RectangleF($pad, ($y + 0.3), $kw, 3.6)), $sf)
     $g.DrawString($note, $fNote, $black, (New-Object System.Drawing.RectangleF(($pad + $kw), $y, ($inner - $kw), ($H - 4.4 - $y))), $sfNote)
 }

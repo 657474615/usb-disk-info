@@ -394,6 +394,9 @@ function Get-DeviceInfo {
     $badText = '无法检测'
     $badSub = ''
     $badDetail = ''
+    $badReText = '—'
+    $badPeText = '—'
+    $badUnText = '—'
     $badColor = $clrSub
     if ($smart -and $smart.Ok) {
         $r = ConvertTo-Int $smart.Realloc
@@ -405,6 +408,9 @@ function Get-DeviceInfo {
         $isBad = (($r -ne $null -and $r -gt 0) -or ($p -ne $null -and $p -gt 0) -or ($u -ne $null -and $u -gt 0))
         $badText = '重映射 ' + $rt
         $badSub = '待处理 ' + $pt + ' · 不可纠正 ' + $ut
+        $badReText = $rt + ' 扇区'
+        $badPeText = $pt + ' 扇区'
+        $badUnText = $ut + ' 扇区'
         if ($isBad) {
             $badDetail = '异常 · 重新分配 ' + $rt + ' · 待处理 ' + $pt + ' · 不可纠正 ' + $ut
             $badColor = $clrBad
@@ -480,6 +486,9 @@ function Get-DeviceInfo {
         BadText      = $badText
         BadSub       = $badSub
         BadDetail    = $badDetail
+        BadReText    = $badReText
+        BadPeText    = $badPeText
+        BadUnText    = $badUnText
         BadColor     = $badColor
         HealthText   = $healthText
         HealthColor  = $healthColor
@@ -660,10 +669,10 @@ function Draw-Label {
     $black = [System.Drawing.Brushes]::Black
     $linePen = [System.Drawing.Pen]::new([System.Drawing.Color]::Black, 0.4)
 
-    $fBrand = [System.Drawing.Font]::new('Microsoft YaHei', 3.4, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
-    $fModel = [System.Drawing.Font]::new('Microsoft YaHei', 2.4, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
-    $fKey = [System.Drawing.Font]::new('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
-    $fVal = [System.Drawing.Font]::new('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
+    $fBrand = [System.Drawing.Font]::new('Microsoft YaHei', 3.2, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
+    $fModel = [System.Drawing.Font]::new('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
+    $fKey = [System.Drawing.Font]::new('Microsoft YaHei', 2.1, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Millimeter)
+    $fVal = [System.Drawing.Font]::new('Microsoft YaHei', 2.1, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
     $fNote = [System.Drawing.Font]::new('Microsoft YaHei', 2.2, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Millimeter)
 
     $sf = [System.Drawing.StringFormat]::new()
@@ -678,22 +687,22 @@ function Draw-Label {
     $sfNote.Trimming = [System.Drawing.StringTrimming]::None
 
     # ---- 品牌（去掉括号别名）
-    $y = 2.4
+    $y = 2.0
     $brandDisp = [string]$Info.Brand
     $lp = $brandDisp.IndexOf('（')
     if ($lp -lt 1) { $lp = $brandDisp.IndexOf('(') }
     if ($lp -gt 0) { $brandDisp = $brandDisp.Substring(0, $lp).Trim() }
-    $g.DrawString($brandDisp, $fBrand, $black, [System.Drawing.RectangleF]::new($pad, $y, $inner, 4.8), $sf)
-    $y += 4.6
+    $g.DrawString($brandDisp, $fBrand, $black, [System.Drawing.RectangleF]::new($pad, $y, $inner, 4.6), $sf)
+    $y += 4.2
 
     # ---- 型号（一行，超长自动省略）
     if ($Info.Model) {
-        $g.DrawString([string]$Info.Model, $fModel, $black, [System.Drawing.RectangleF]::new($pad, $y, $inner, 4.0), $sf)
-        $y += 4.0
+        $g.DrawString([string]$Info.Model, $fModel, $black, [System.Drawing.RectangleF]::new($pad, $y, $inner, 3.6), $sf)
+        $y += 3.0
     }
 
     $g.DrawLine($linePen, $pad, ($y + 0.2), ($W - $pad), ($y + 0.2))
-    $y += 1.4
+    $y += 1.0
 
     $fmtParts = @()
     if ($Info.FmtText) { $fmtParts += [string]$Info.FmtText }
@@ -708,7 +717,7 @@ function Draw-Label {
     $kw = 7.5
     $g.DrawString('SN', $fKey, $black, [System.Drawing.RectangleF]::new($pad, ($y + 0.3), $kw, 3.6), $sf)
     $g.DrawString([string]$Info.SnText, $fVal, $black, [System.Drawing.RectangleF]::new([single]($pad + $kw), $y, [single]($inner - $kw), 3.6), $sf)
-    $y += 3.8
+    $y += 3.2
 
     # ---- 左右两栏，各 3 行
     $leftK = @('总容量', '可用')
@@ -723,7 +732,7 @@ function Draw-Label {
     $colL = 24.0
     $gapC = 3.0
     $colR = [single]($inner - $colL - $gapC)
-    $rowH = 3.8
+    $rowH = 3.2
     $xL = $pad
     $xR = [single]($pad + $colL + $gapC)
 
@@ -740,17 +749,29 @@ function Draw-Label {
         $y += $rowH
     }
 
-    # ---- 坏道（单独整行，最下方）
+    # ---- 坏道（三项各占一行，最下方）
     $g.DrawLine($linePen, $pad, ($y + 0.4), ($W - $pad), ($y + 0.4))
-    $y += 1.6
-    $g.DrawString('坏道', $fKey, $black, [System.Drawing.RectangleF]::new($pad, ($y + 0.3), $kwL, 3.6), $sf)
-    $g.DrawString($badV, $fVal, $black, [System.Drawing.RectangleF]::new([single]($pad + $kwL), $y, [single]($inner - $kwL), 3.6), $sf)
-    $y += 4.0
+    $y += 1.4
+    $badRows = @(
+        @('重新分配', [string]$Info.BadReText),
+        @('待处理',   [string]$Info.BadPeText),
+        @('不可纠正', [string]$Info.BadUnText)
+    )
+    $kColW = 9.6
+    for ($bi = 0; $bi -lt $badRows.Count; $bi++) {
+        if ($bi -eq 0) {
+            $g.DrawString('坏道', $fKey, $black, [System.Drawing.RectangleF]::new($pad, ($y + 0.3), $kwL, 3.6), $sf)
+        }
+        $bx = [single]($pad + $kwL)
+        $g.DrawString($badRows[$bi][0], $fKey, $black, [System.Drawing.RectangleF]::new($bx, ($y + 0.3), $kColW, 3.6), $sf)
+        $g.DrawString($badRows[$bi][1], $fVal, $black, [System.Drawing.RectangleF]::new([single]($bx + $kColW), $y, [single]($inner - $kwL - $kColW), 3.6), $sf)
+        $y += 3.0
+    }
 
     # ---- 备注
     if ($Note) {
         $g.DrawLine($linePen, $pad, ($y + 0.4), ($W - $pad), ($y + 0.4))
-        $y += 1.8
+        $y += 1.4
         $g.DrawString('备注', $fKey, $black, [System.Drawing.RectangleF]::new($pad, ($y + 0.3), $kw, 3.6), $sf)
         $avail = $H - 4.4 - $y
         if ($avail -gt 2.4) {
