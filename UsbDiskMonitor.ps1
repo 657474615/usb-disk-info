@@ -245,13 +245,20 @@ function New-ProgressBar {
 }
 
 function New-MetricBox {
-    param([string]$Title, [string]$Value, $ValColor, [int]$X, [int]$Y, [int]$W)
+    param([string]$Title, [string]$Value, $ValColor, [int]$X, [int]$Y, [int]$W, [string]$Sub = '')
     $p = [System.Windows.Forms.Panel]::new()
     $p.Location = [System.Drawing.Point]::new($X, $Y)
-    $p.Size = [System.Drawing.Size]::new($W, 58)
+    $p.Size = [System.Drawing.Size]::new($W, 62)
     $p.BackColor = $clrBox
-    [void]$p.Controls.Add((New-Label $Title 12 8 8 $clrSub))
-    [void]$p.Controls.Add((New-Label $Value 12 26 12 $ValColor -Bold))
+    [void]$p.Controls.Add((New-Label $Title 12 7 8 $clrSub))
+    if ($Sub) {
+        [void]$p.Controls.Add((New-Label $Value 12 22 11 $ValColor -Bold))
+        $lblSub = New-Label $Sub 12 41 7 $clrSub -NoAuto
+        $lblSub.Size = [System.Drawing.Size]::new(($W - 16), 15)
+        [void]$p.Controls.Add($lblSub)
+    } else {
+        [void]$p.Controls.Add((New-Label $Value 12 25 11.5 $ValColor -Bold))
+    }
     Set-RoundRegion -Ctrl $p -R 8
     return $p
 }
@@ -289,7 +296,7 @@ function Add-Card {
     $x0 = 22
     $y0 = 68
     [void]$card.Controls.Add((New-MetricBox '通电时间' $Info.PowerText $clrText $x0 $y0 $boxW))
-    [void]$card.Controls.Add((New-MetricBox '坏道状况' $Info.BadText $Info.BadColor ($x0 + $boxW + $gap) $y0 $boxW))
+    [void]$card.Controls.Add((New-MetricBox '坏道状况' $Info.BadText $Info.BadColor ($x0 + $boxW + $gap) $y0 $boxW $Info.BadSub))
     [void]$card.Controls.Add((New-MetricBox '健康状态' $Info.HealthText $Info.HealthColor ($x0 + 2 * ($boxW + $gap)) $y0 $boxW))
     [void]$card.Controls.Add((New-MetricBox '温度/类型' $Info.TempText $clrText ($x0 + 3 * ($boxW + $gap)) $y0 $boxW))
 
@@ -385,21 +392,30 @@ function Get-DeviceInfo {
     }
 
     $badText = '无法检测'
+    $badSub = ''
+    $badDetail = ''
     $badColor = $clrSub
     if ($smart -and $smart.Ok) {
         $r = ConvertTo-Int $smart.Realloc
         $p = ConvertTo-Int $smart.Pending
         $u = ConvertTo-Int $smart.Uncorrect
+        $rt = $(if ($r -ne $null) { [string]$r } else { '?' })
+        $pt = $(if ($p -ne $null) { [string]$p } else { '?' })
+        $ut = $(if ($u -ne $null) { [string]$u } else { '?' })
         $isBad = (($r -ne $null -and $r -gt 0) -or ($p -ne $null -and $p -gt 0) -or ($u -ne $null -and $u -gt 0))
+        $badText = '重映射 ' + $rt
+        $badSub = '待处理 ' + $pt + ' · 不可纠正 ' + $ut
         if ($isBad) {
-            $badText = '发现异常扇区'
+            $badDetail = '异常 · 重新分配 ' + $rt + ' · 待处理 ' + $pt + ' · 不可纠正 ' + $ut
             $badColor = $clrBad
         } else {
-            $badText = '未发现坏道'
+            $badDetail = '重新分配 ' + $rt + ' · 待处理 ' + $pt + ' · 不可纠正 ' + $ut
             $badColor = $clrOk
         }
     } elseif ($smart -and -not $smart.Ok) {
         $badText = '不支持 SMART'
+        $badSub = ''
+        $badDetail = '无法检测'
     }
 
     $healthText = '未知'
@@ -415,7 +431,7 @@ function Get-DeviceInfo {
         $tt = @()
         if ($smart.Temp -ne $null) { $tt += ('{0}°C' -f $smart.Temp) }
         if ($smart.Rotation -ne $null) {
-            if ([int]$smart.Rotation -eq 0) { $tt += 'SSD' } else { $tt += ('{0}RPM' -f $smart.Rotation) }
+            if ([int]$smart.Rotation -eq 0) { $tt += 'SSD' } else { $tt += ('{0}转' -f $smart.Rotation) }
         }
         if ($tt.Count -eq 0) { $tt += '—' }
         $tempText = ($tt -join ' / ')
@@ -462,6 +478,8 @@ function Get-DeviceInfo {
         UsedPercent  = [Math]::Round($usedPct, 0)
         PowerText    = $powerText
         BadText      = $badText
+        BadSub       = $badSub
+        BadDetail    = $badDetail
         BadColor     = $badColor
         HealthText   = $healthText
         HealthColor  = $healthColor
@@ -697,7 +715,7 @@ function Draw-Label {
     if (-not $fmtVal) { $fmtVal = '—' }
     $leftV = @([string]$Info.TotalText, [string]$Info.FreeText)
     $rightK = @('通电', '健康')
-    $badV = ([string]$Info.BadText).Replace('不支持 SMART','不支持').Replace('不支持SMART','不支持')
+    $badV = ([string]$Info.BadDetail).Replace('不支持 SMART','不支持').Replace('不支持SMART','不支持')
     $rightV = @($pv, $hv)
 
     $rightV = $rightV | ForEach-Object { ([string]$_).Replace('不支持 SMART','不支持').Replace('不支持SMART','不支持') }

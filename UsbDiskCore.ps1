@@ -406,16 +406,18 @@ function New-DiskReport {
         $p = ConvertTo-Int $Smart.Pending
         $u = ConvertTo-Int $Smart.Uncorrect
         $isBad = (($r -ne $null -and $r -gt 0) -or ($p -ne $null -and $p -gt 0) -or ($u -ne $null -and $u -gt 0))
-        $detail = '重映射 ' + (Format-Count $r) + ' / 待处理 ' + (Format-Count $p) + ' / 不可纠正 ' + (Format-Count $u)
         if ($isBad) {
-            [void]$sb.AppendLine((RL '坏道情况' ('发现异常扇区（' + $detail + '）')))
+            [void]$sb.AppendLine((RL '坏道' '发现异常扇区'))
         } else {
-            [void]$sb.AppendLine((RL '坏道情况' ('未发现坏道（' + $detail + '）')))
+            [void]$sb.AppendLine((RL '坏道' '未发现坏道'))
         }
+        [void]$sb.AppendLine((RL '重映射' ((Format-Count $r) + '（重新分配扇区计数）')))
+        [void]$sb.AppendLine((RL '待处理' ((Format-Count $p) + '（当前待处理扇区）')))
+        [void]$sb.AppendLine((RL '不可纠正' ((Format-Count $u) + '（离线不可纠正扇区）')))
     } elseif ($Smart -and -not $Smart.Ok) {
-        [void]$sb.AppendLine((RL '坏道情况' ('无法检测（' + $Smart.Reason + '）')))
+        [void]$sb.AppendLine((RL '坏道' ('无法检测（' + $Smart.Reason + '）')))
     } else {
-        [void]$sb.AppendLine((RL '坏道情况' '无法检测'))
+        [void]$sb.AppendLine((RL '坏道' '无法检测'))
     }
 
     if ($Smart -and $Smart.Ok) {

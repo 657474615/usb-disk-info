@@ -14,7 +14,7 @@ $fmt = ''
 $total = '1.82 TB'
 $free = '349.71 GB'
 $power = '43,190h'
-$bad = '未发现坏道'
+$bad = '重新分配 0 · 待处理 0 · 不可纠正 0'
 $health = 'PASSED 27°C'
 $note = ''
 
